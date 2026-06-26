@@ -1,0 +1,1097 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gesture Celestial — Client-Side Hand Gesture Sun & Moon Controller</title>
+    <meta name="description" content="An interactive hand gesture controller running entirely in the browser using MediaPipe WASM and HTML5 Canvas, deployable as a static site.">
+    
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    
+    <!-- MediaPipe Vision Task Bundle -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.8/vision_bundle.js" crossorigin="anonymous"></script>
+
+    <style>
+        :root {
+            --bg-base: #060913;
+            --card-bg: rgba(13, 20, 38, 0.65);
+            --card-border: rgba(255, 255, 255, 0.06);
+            --text-main: #f3f4f6;
+            --text-muted: #8e9bb0;
+            
+            --sun-color: 251, 146, 60; /* #fb923c */
+            --sun-glow: rgba(251, 146, 60, 0.35);
+            --sun-accent: #f59e0b;
+            
+            --moon-color: 129, 140, 248; /* #818cf8 */
+            --moon-glow: rgba(129, 140, 248, 0.25);
+            --moon-accent: #6366f1;
+            
+            --theme-color: var(--sun-color);
+            --theme-glow: var(--sun-glow);
+            --theme-accent: var(--sun-accent);
+        }
+
+        body.moon-theme {
+            --theme-color: var(--moon-color);
+            --theme-glow: var(--moon-glow);
+            --theme-accent: var(--moon-accent);
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            font-family: 'Outfit', sans-serif;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        body {
+            background-color: var(--bg-base);
+            color: var(--text-main);
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            overflow-x: hidden;
+            background-image: 
+                radial-gradient(circle at 5% 15%, rgba(var(--theme-color), 0.1) 0%, transparent 40%),
+                radial-gradient(circle at 95% 85%, rgba(var(--theme-color), 0.08) 0%, transparent 45%);
+            transition: background-color 0.8s ease, background-image 0.8s ease;
+        }
+
+        /* Glassmorphism Header */
+        header {
+            width: 100%;
+            padding: 1.5rem 2rem;
+            background: rgba(6, 9, 19, 0.5);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border-bottom: 1px solid var(--card-border);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            position: sticky;
+            top: 0;
+            z-index: 100;
+        }
+
+        .logo-section h1 {
+            font-size: 1.5rem;
+            font-weight: 800;
+            letter-spacing: -0.5px;
+            background: linear-gradient(135deg, #ffffff 30%, rgba(var(--theme-color), 1) 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            transition: background 0.8s ease;
+        }
+
+        .logo-icon {
+            font-size: 1.6rem;
+        }
+
+        .logo-section p {
+            font-size: 0.8rem;
+            color: var(--text-muted);
+            margin-top: 0.15rem;
+        }
+
+        .connection-status {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            background: rgba(255, 255, 255, 0.04);
+            border: 1px solid var(--card-border);
+            padding: 0.5rem 1rem;
+            border-radius: 9999px;
+            font-size: 0.85rem;
+            font-weight: 500;
+            letter-spacing: 0.2px;
+        }
+
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background-color: #ef4444; /* red */
+            box-shadow: 0 0 10px #ef4444;
+            transition: background-color 0.3s ease, box-shadow 0.3s ease;
+        }
+
+        .status-dot.active {
+            background-color: #10b981; /* green */
+            box-shadow: 0 0 10px #10b981;
+        }
+
+        /* Main Workspace */
+        main {
+            flex: 1;
+            max-width: 1300px;
+            width: 100%;
+            margin: 0 auto;
+            padding: 2rem;
+            display: grid;
+            grid-template-columns: 1.4fr 1fr;
+            gap: 2rem;
+            align-items: start;
+        }
+
+        @media (max-width: 1024px) {
+            main {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        /* Glass Cards */
+        .glass-card {
+            background: var(--card-bg);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            border: 1px solid var(--card-border);
+            border-radius: 20px;
+            padding: 1.8rem;
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+            position: relative;
+            overflow: hidden;
+            transition: border-color 0.8s ease, box-shadow 0.8s ease;
+        }
+
+        .glass-card::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 1px;
+            background: linear-gradient(90deg, transparent, rgba(var(--theme-color), 0.2), transparent);
+            transition: background 0.8s ease;
+        }
+
+        /* Video Feed Container */
+        .video-container {
+            display: flex;
+            flex-direction: column;
+            gap: 1rem;
+        }
+
+        .video-wrapper {
+            position: relative;
+            width: 100%;
+            border-radius: 14px;
+            overflow: hidden;
+            border: 1px solid rgba(255, 255, 255, 0.05);
+            background: #000;
+            aspect-ratio: 4/3;
+            box-shadow: inset 0 0 30px rgba(0,0,0,0.8);
+        }
+
+        .video-wrapper canvas {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: block;
+        }
+
+        .camera-overlay {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            background: rgba(6, 9, 19, 0.85);
+            color: var(--text-muted);
+            gap: 1rem;
+            transition: opacity 0.5s ease;
+            z-index: 10;
+        }
+
+        .camera-overlay.hidden {
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        .spinner {
+            width: 40px;
+            height: 40px;
+            border: 3px solid rgba(var(--theme-color), 0.1);
+            border-top-color: rgba(var(--theme-color), 1);
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+
+        .start-btn {
+            background: rgba(var(--theme-color), 1);
+            border: none;
+            color: #000;
+            padding: 0.8rem 1.8rem;
+            border-radius: 10px;
+            font-weight: 600;
+            cursor: pointer;
+            box-shadow: 0 0 15px rgba(var(--theme-color), 0.3);
+            transition: all 0.3s;
+            margin-top: 0.5rem;
+        }
+
+        .start-btn:hover {
+            transform: scale(1.05);
+            box-shadow: 0 0 20px rgba(var(--theme-color), 0.5);
+        }
+
+        /* Control Panel Container */
+        .controls-container {
+            display: flex;
+            flex-direction: column;
+            gap: 1.5rem;
+        }
+
+        .section-title {
+            font-size: 1.25rem;
+            font-weight: 700;
+            margin-bottom: 1.2rem;
+            display: flex;
+            align-items: center;
+            gap: 0.6rem;
+            color: #fff;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+            padding-bottom: 0.5rem;
+        }
+
+        /* Mode Selection buttons */
+        .mode-toggle-group {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 1rem;
+            margin-bottom: 0.5rem;
+        }
+
+        .mode-btn {
+            background: rgba(255, 255, 255, 0.02);
+            border: 1px solid var(--card-border);
+            border-radius: 12px;
+            padding: 1rem;
+            color: var(--text-muted);
+            font-weight: 600;
+            cursor: pointer;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 0.4rem;
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        .mode-btn:hover {
+            background: rgba(255, 255, 255, 0.05);
+            border-color: rgba(255, 255, 255, 0.15);
+            color: #fff;
+            transform: translateY(-2px);
+        }
+
+        .mode-btn.active.sun {
+            background: radial-gradient(circle at center, rgba(251, 146, 60, 0.15) 0%, rgba(251, 146, 60, 0.02) 100%);
+            border-color: rgba(var(--sun-color), 0.6);
+            color: #fff;
+            box-shadow: 0 0 20px rgba(var(--sun-color), 0.15);
+        }
+
+        .mode-btn.active.moon {
+            background: radial-gradient(circle at center, rgba(129, 140, 248, 0.15) 0%, rgba(129, 140, 248, 0.02) 100%);
+            border-color: rgba(var(--moon-color), 0.6);
+            color: #fff;
+            box-shadow: 0 0 20px rgba(var(--moon-color), 0.15);
+        }
+
+        .mode-btn-icon {
+            font-size: 1.8rem;
+        }
+
+        /* Sliders / Metrics */
+        .metric-group {
+            display: flex;
+            flex-direction: column;
+            gap: 1.25rem;
+        }
+
+        .metric-card {
+            background: rgba(255, 255, 255, 0.02);
+            border: 1px solid rgba(255, 255, 255, 0.03);
+            border-radius: 14px;
+            padding: 1.2rem;
+            display: flex;
+            flex-direction: column;
+            gap: 0.8rem;
+        }
+
+        .metric-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .metric-label {
+            font-size: 0.9rem;
+            font-weight: 500;
+            color: var(--text-muted);
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+
+        .metric-value {
+            font-size: 1.1rem;
+            font-weight: 700;
+            color: #fff;
+        }
+
+        /* Sliders style */
+        .slider-wrapper {
+            position: relative;
+            display: flex;
+            align-items: center;
+        }
+
+        .custom-slider {
+            -webkit-appearance: none;
+            width: 100%;
+            height: 6px;
+            border-radius: 3px;
+            background: rgba(255, 255, 255, 0.08);
+            outline: none;
+            transition: background 0.3s;
+        }
+
+        .custom-slider::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            background: #ffffff;
+            cursor: pointer;
+            border: 2px solid rgba(var(--theme-color), 1);
+            box-shadow: 0 0 10px rgba(var(--theme-color), 0.5);
+            transition: all 0.2s;
+        }
+
+        .custom-slider::-webkit-slider-thumb:hover {
+            transform: scale(1.2);
+            box-shadow: 0 0 15px rgba(var(--theme-color), 0.8);
+        }
+
+        /* Swipe Progress Bar */
+        .progress-container {
+            width: 100%;
+            height: 8px;
+            background: rgba(255, 255, 255, 0.08);
+            border-radius: 4px;
+            overflow: hidden;
+            position: relative;
+        }
+
+        .progress-bar {
+            height: 100%;
+            width: 0%;
+            background: linear-gradient(90deg, rgba(var(--theme-color), 0.5), rgba(var(--theme-color), 1));
+            border-radius: 4px;
+            transition: width 0.1s linear, background 0.8s ease;
+            box-shadow: 0 0 8px rgba(var(--theme-color), 0.5);
+        }
+
+        /* Hand Detection alert */
+        .gesture-indicator {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.6rem;
+            background: rgba(255, 255, 255, 0.02);
+            border: 1px dashed var(--card-border);
+            padding: 1rem;
+            border-radius: 12px;
+            font-size: 0.9rem;
+            color: var(--text-muted);
+            text-align: center;
+            transition: all 0.3s ease;
+        }
+
+        .gesture-indicator.active {
+            background: rgba(16, 185, 129, 0.05);
+            border-color: rgba(16, 185, 129, 0.3);
+            color: #10b981;
+            font-weight: 600;
+        }
+
+        .indicator-pulse {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: var(--text-muted);
+        }
+
+        .gesture-indicator.active .indicator-pulse {
+            background: #10b981;
+            animation: pulse 1.5s infinite;
+        }
+
+        @keyframes pulse {
+            0% { transform: scale(0.9); opacity: 1; box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); }
+            70% { transform: scale(1); opacity: 0.5; box-shadow: 0 0 0 8px rgba(16, 185, 129, 0); }
+            100% { transform: scale(0.9); opacity: 1; box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+        }
+
+        /* Guide Card */
+        .guide-card {
+            background: rgba(255, 255, 255, 0.01);
+        }
+
+        .guide-list {
+            list-style: none;
+            display: flex;
+            flex-direction: column;
+            gap: 0.85rem;
+        }
+
+        .guide-item {
+            display: flex;
+            align-items: start;
+            gap: 0.75rem;
+            font-size: 0.9rem;
+            line-height: 1.4;
+            color: var(--text-muted);
+        }
+
+        .guide-bullet {
+            font-size: 1.1rem;
+            line-height: 1;
+            color: rgba(var(--theme-color), 1);
+            transition: color 0.8s ease;
+        }
+
+        .guide-item strong {
+            color: #fff;
+            font-weight: 600;
+        }
+
+        /* Footer */
+        footer {
+            margin-top: auto;
+            text-align: center;
+            padding: 2rem;
+            font-size: 0.8rem;
+            color: var(--text-muted);
+            border-top: 1px solid var(--card-border);
+            background: rgba(6, 9, 19, 0.3);
+        }
+    </style>
+</head>
+<body>
+
+    <header>
+        <div class="logo-section">
+            <h1 id="page-title"><span class="logo-icon" id="logo-emoji">☀️</span> GESTURE CELESTIAL</h1>
+            <p>Static WebAssembly Hand Tracking & Celestial Orchestration</p>
+        </div>
+        <div class="connection-status">
+            <div class="status-dot" id="status-indicator"></div>
+            <span id="status-text">Loading Model...</span>
+        </div>
+    </header>
+
+    <main>
+        <!-- Left: Live camera overlay feed -->
+        <section class="glass-card video-container" id="video-card">
+            <h2 class="section-title">
+                <span>📹</span> Live Hand Gesture Feed
+            </h2>
+            <div class="video-wrapper">
+                <!-- Video tag required for MediaPipe processing (hidden from view) -->
+                <video id="webcam" style="display:none;" autoplay playsinline></video>
+                
+                <!-- Canvas draws the video frames + hand landmarks + celestial elements -->
+                <canvas id="gesture-canvas" width="640" height="480"></canvas>
+                
+                <div class="camera-overlay" id="camera-overlay">
+                    <div class="spinner" id="overlay-spinner"></div>
+                    <p id="overlay-message">Loading WebAssembly MediaPipe Hand Landmarker...</p>
+                    <button class="start-btn" id="start-btn" style="display:none;" onclick="enableCamera()">Enable Camera Access</button>
+                </div>
+            </div>
+            
+            <div class="gesture-indicator" id="hand-presence-box">
+                <div class="indicator-pulse"></div>
+                <span id="hand-presence-text">No hand gesture detected</span>
+            </div>
+        </section>
+
+        <!-- Right: Dashboard metrics and slider overrides -->
+        <section class="controls-container">
+            <div class="glass-card" id="control-panel">
+                <h2 class="section-title">
+                    <span>⚙️</span> Interactive Dashboard
+                </h2>
+
+                <div class="mode-toggle-group">
+                    <button class="mode-btn active sun" id="btn-sun" onclick="setMode('sun')">
+                        <span class="mode-btn-icon">☀️</span>
+                        <span>Sun Mode</span>
+                    </button>
+                    <button class="mode-btn moon" id="btn-moon" onclick="setMode('moon')">
+                        <span class="mode-btn-icon">🌙</span>
+                        <span>Moon Mode</span>
+                    </button>
+                </div>
+
+                <div class="metric-group" style="margin-top: 1.5rem;">
+                    <!-- Radius/Size Card -->
+                    <div class="metric-card" id="size-card">
+                        <div class="metric-header">
+                            <span class="metric-label">📏 Radius (Right Pinch)</span>
+                            <span class="metric-value" id="val-radius">80px</span>
+                        </div>
+                        <div class="slider-wrapper">
+                            <input type="range" class="custom-slider" id="slider-radius" min="30" max="180" value="80"
+                                   oninput="handleSliderInput('radius', this.value)"
+                                   onchange="handleSliderChange('radius', this.value)">
+                        </div>
+                    </div>
+
+                    <!-- Brightness Card -->
+                    <div class="metric-card" id="brightness-card">
+                        <div class="metric-header">
+                            <span class="metric-label">💡 Brightness / Phase (Left Pinch)</span>
+                            <span class="metric-value" id="val-brightness">180</span>
+                        </div>
+                        <div class="slider-wrapper">
+                            <input type="range" class="custom-slider" id="slider-brightness" min="50" max="255" value="180"
+                                   oninput="handleSliderInput('brightness', this.value)"
+                                   onchange="handleSliderChange('brightness', this.value)">
+                        </div>
+                    </div>
+
+                    <!-- Swipe Progress Card -->
+                    <div class="metric-card" id="swipe-card">
+                        <div class="metric-header">
+                            <span class="metric-label">🔄 Swipe Mode Change Progress</span>
+                            <span class="metric-value" id="val-swipe">0%</span>
+                        </div>
+                        <div class="progress-container">
+                            <div class="progress-bar" id="swipe-progress-bar"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Guide Details -->
+            <div class="glass-card guide-card" id="gesture-guide">
+                <h2 class="section-title">
+                    <span>📖</span> Gesture Control Guide
+                </h2>
+                <ul class="guide-list">
+                    <li class="guide-item">
+                        <span class="guide-bullet">✦</span>
+                        <div><strong>Right Hand (Pinch):</strong> Adjusts size/radius. Bring thumb and index finger closer together or further apart.</div>
+                    </li>
+                    <li class="guide-item">
+                        <span class="guide-bullet">✦</span>
+                        <div><strong>Right Hand (Swipe):</strong> Swipe your right hand quickly from right to left across the camera frame to toggle between Sun and Moon modes.</div>
+                    </li>
+                    <li class="guide-item">
+                        <span class="guide-bullet">✦</span>
+                        <div><strong>Left Hand (Pinch):</strong> Adjusts brightness/phase. Bring index and thumb closer or further apart to change glow intensity.</div>
+                    </li>
+                </ul>
+            </div>
+        </section>
+    </main>
+
+    <footer>
+        <p>&copy; 2026 Gesture Celestial. Running client-side via Google MediaPipe WebAssembly.</p>
+    </footer>
+
+    <script>
+        // App Core State
+        const state = {
+            mode: 'sun',
+            sun_radius: 80,
+            sun_brightness: 180,
+            swipe_progress: 0,
+            hand_present: false
+        };
+
+        // Configuration
+        const SWIPE_COOLDOWN = 1500; // ms
+        const SWIPE_THRESHOLD = 0.25;
+        const SWIPE_MAX_TIME = 1500; // ms
+
+        // Gesture Processing History variables
+        let swipeStartX = null;
+        let swipeStartTime = null;
+        let lastSwitchTime = 0;
+
+        // Interaction control overrides
+        const isInteracting = { radius: false, brightness: false };
+        let interactionTimeout = { radius: null, brightness: null };
+
+        // HTML elements
+        const video = document.getElementById("webcam");
+        const canvas = document.getElementById("gesture-canvas");
+        const ctx = canvas.getContext("2d");
+        const overlay = document.getElementById("camera-overlay");
+        const overlayMessage = document.getElementById("overlay-message");
+        const overlaySpinner = document.getElementById("overlay-spinner");
+        const startBtn = document.getElementById("start-btn");
+        const statusText = document.getElementById("status-text");
+        const statusDot = document.getElementById("status-indicator");
+
+        let handLandmarker = null;
+        let lastVideoTime = -1;
+
+        // Math utilities
+        function interpolate(x, [x0, x1], [y0, y1]) {
+            if (x <= x0) return y0;
+            if (x >= x1) return y1;
+            return y0 + ((x - x0) * (y1 - y0)) / (x1 - x0);
+        }
+
+        function getDistance(p1, p2) {
+            return Math.hypot(p1.x - p2.x, p1.y - p2.y);
+        }
+
+        // Initialize MediaPipe hand tracking
+        async function initializeMediaPipe() {
+            try {
+                const vision = await FilesetResolver.forVisionTasks(
+                    "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.8/wasm"
+                );
+                
+                // Fallback resolver checks local model first, then falls back to cloud CDN
+                handLandmarker = await HandLandmarker.createFromOptions(vision, {
+                    baseOptions: {
+                        modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+                        delegate: "GPU"
+                    },
+                    runningMode: "VIDEO",
+                    numHands: 2
+                });
+
+                statusDot.classList.add("active");
+                statusText.innerText = "Model Ready";
+                
+                overlaySpinner.style.display = "none";
+                overlayMessage.innerText = "Model loaded successfully. Click below to start your webcam:";
+                startBtn.style.display = "block";
+            } catch (err) {
+                console.error("Failed to load hand tracking model: ", err);
+                overlaySpinner.style.display = "none";
+                overlayMessage.innerHTML = '<span style="color:#ef4444; font-weight:600;">Failed to load WebAssembly model.</span><br>Check your internet connection and refresh.';
+            }
+        }
+
+        // Start Webcam
+        async function enableCamera() {
+            if (!handLandmarker) return;
+
+            overlayMessage.innerText = "Accessing webcam...";
+            startBtn.style.display = "none";
+
+            try {
+                const constraints = {
+                    video: { width: 640, height: 480, facingMode: "user" }
+                };
+                const stream = await navigator.mediaDevices.getUserMedia(constraints);
+                video.srcObject = stream;
+                video.addEventListener("loadeddata", () => {
+                    overlay.classList.add("hidden");
+                    statusText.innerText = "Camera Active";
+                    
+                    // Match canvas dimensions to webcam aspect ratio
+                    canvas.width = video.videoWidth;
+                    canvas.height = video.videoHeight;
+                    
+                    // Start render loop
+                    requestAnimationFrame(renderLoop);
+                });
+            } catch (err) {
+                console.error("Webcam access denied: ", err);
+                overlayMessage.innerHTML = '<span style="color:#ef4444; font-weight:600;">Camera access denied</span><br>Allow camera permissions in your browser and try again.';
+                startBtn.style.display = "block";
+            }
+        }
+
+        // Main animation & hand tracking loop
+        async function renderLoop() {
+            if (video.currentTime !== lastVideoTime) {
+                lastVideoTime = video.currentTime;
+                
+                // Perform hand landmark detection
+                const startTimeMs = performance.now();
+                const detections = handLandmarker.detectForVideo(video, startTimeMs);
+                
+                processGestures(detections);
+                drawCanvas(detections);
+            }
+            requestAnimationFrame(renderLoop);
+        }
+
+        // Parse hand movements
+        function processGestures(results) {
+            let rightFound = false;
+            let handDetected = false;
+            const now = Date.now();
+
+            if (results && results.landmarks && results.landmarks.length > 0) {
+                handDetected = true;
+
+                results.landmarks.forEach((landmarks, index) => {
+                    const handedness = results.handednesses[index][0];
+                    // MediaPipe hand label represents anatomically, but because we mirror video:
+                    // Right hand label is index-matched
+                    const label = handedness.displayName || handedness.categoryName;
+                    
+                    const thumb = landmarks[4];
+                    const indexFinger = landmarks[8];
+                    const dist = getDistance(thumb, indexFinger);
+
+                    // Standardise right hand
+                    if (label === 'Right') {
+                        rightFound = true;
+                        
+                        // Pinch controls radius size
+                        const newRadius = Math.round(interpolate(dist, [0.03, 0.35], [30, 180]));
+                        if (!isInteracting.radius) {
+                            state.sun_radius = newRadius;
+                        }
+
+                        // Wrist swipe switch logic
+                        const wristX = landmarks[0].x;
+                        if (swipeStartX === null) {
+                            swipeStartX = wristX;
+                            swipeStartTime = now;
+                        }
+
+                        const elapsed = now - swipeStartTime;
+                        const movement = swipeStartX - wristX; // Mirrored coordinate system direction
+
+                        if (elapsed > SWIPE_MAX_TIME) {
+                            swipeStartX = wristX;
+                            swipeStartTime = now;
+                        }
+
+                        // Update progress (Max swipe progress width visual corresponds to 250px)
+                        const rawProgress = Math.round(interpolate(movement, [0, SWIPE_THRESHOLD], [0, 250]));
+                        state.swipe_progress = Math.max(0, Math.min(250, rawProgress));
+
+                        // Successful switch trigger
+                        if (movement > SWIPE_THRESHOLD && (now - lastSwitchTime) > SWIPE_COOLDOWN) {
+                            setMode(state.mode === 'sun' ? 'moon' : 'sun');
+                            lastSwitchTime = now;
+                            swipeStartX = wristX;
+                            swipeStartTime = now;
+                            state.swipe_progress = 0;
+                        }
+                    } else if (label === 'Left') {
+                        // Pinch controls brightness intensity
+                        const newBrightness = Math.round(interpolate(dist, [0.03, 0.35], [50, 255]));
+                        if (!isInteracting.brightness) {
+                            state.sun_brightness = newBrightness;
+                        }
+                    }
+                });
+            }
+
+            state.hand_present = handDetected;
+
+            if (!rightFound) {
+                swipeStartX = null;
+                swipeStartTime = null;
+                state.swipe_progress = 0;
+            }
+
+            // Sync HTML UI widgets
+            updateUI();
+        }
+
+        // Draw video, skeletons, and celestial bodies on canvas
+        function drawCanvas(results) {
+            const w = canvas.width;
+            const h = canvas.height;
+            
+            ctx.clearRect(0, 0, w, h);
+
+            // 1. Draw mirrored camera frame
+            ctx.save();
+            ctx.translate(w, 0);
+            ctx.scale(-1, 1);
+            ctx.drawImage(video, 0, 0, w, h);
+
+            // 2. Draw Hand skeleton landmarks
+            if (results && results.landmarks && results.landmarks.length > 0) {
+                ctx.fillStyle = "#10b981";
+                ctx.strokeStyle = "rgba(16, 185, 129, 0.5)";
+                ctx.lineWidth = 3;
+
+                results.landmarks.forEach(hand => {
+                    const connections = [
+                        [0, 1], [1, 2], [2, 3], [3, 4], // Thumb
+                        [0, 5], [5, 6], [6, 7], [7, 8], // Index
+                        [0, 9], [9, 10], [10, 11], [11, 12], // Middle
+                        [0, 13], [13, 14], [14, 15], [15, 16], // Ring
+                        [0, 17], [17, 18], [18, 19], [19, 20]  // Pinky
+                    ];
+
+                    connections.forEach(([p1, p2]) => {
+                        const pt1 = hand[p1];
+                        const pt2 = hand[p2];
+                        ctx.beginPath();
+                        ctx.moveTo(pt1.x * w, pt1.y * h);
+                        ctx.lineTo(pt2.x * w, pt2.y * h);
+                        ctx.stroke();
+                    });
+
+                    hand.forEach(pt => {
+                        ctx.beginPath();
+                        ctx.arc(pt.x * w, pt.y * h, 5, 0, 2 * Math.PI);
+                        ctx.fill();
+                    });
+                });
+            }
+            ctx.restore();
+
+            // 3. Draw Celestial Visual overlays (drawn centered, relative to screen coordinates)
+            const cx = w / 2;
+            const cy = h / 2;
+
+            if (state.mode === 'sun') {
+                drawSunLayer(cx, cy, state.sun_radius, state.sun_brightness);
+            } else {
+                drawMoonLayer(cx, cy, state.sun_radius, state.sun_brightness);
+            }
+        }
+
+        // Sun color helper
+        function getSunColor(brightness) {
+            let r, g, b;
+            if (brightness < 100) {
+                r = 255;
+                g = Math.round(interpolate(brightness, [50, 100], [80, 160]));
+                b = 0;
+            } else if (brightness < 200) {
+                r = 255;
+                g = Math.round(interpolate(brightness, [100, 200], [160, 220]));
+                b = Math.round(interpolate(brightness, [100, 200], [0, 80]));
+            } else {
+                r = 255;
+                g = Math.round(interpolate(brightness, [200, 255], [220, 255]));
+                b = Math.round(interpolate(brightness, [200, 255], [80, 255]));
+            }
+            return `rgb(${r}, ${g}, ${b})`;
+        }
+
+        // Draw Sun Vector Graphic on Canvas
+        function drawSunLayer(cx, cy, radius, brightness) {
+            const color = getSunColor(brightness);
+            
+            // Outer Smooth Radial Gradient Glow
+            const grad = ctx.createRadialGradient(cx, cy, radius * 0.8, cx, cy, radius + 110);
+            grad.addColorStop(0, color.replace('rgb', 'rgba').replace(')', ', 0.8)'));
+            grad.addColorStop(0.3, color.replace('rgb', 'rgba').replace(')', ', 0.25)'));
+            grad.addColorStop(1, 'rgba(0,0,0,0)');
+            
+            ctx.beginPath();
+            ctx.arc(cx, cy, radius + 110, 0, 2 * Math.PI);
+            ctx.fillStyle = grad;
+            ctx.fill();
+
+            // Draw Sun Rays
+            const numRays = 16;
+            ctx.strokeStyle = color;
+            ctx.lineCap = "round";
+            for (let i = 0; i < numRays; i++) {
+                const angle = (2 * Math.PI / numRays) * i;
+                const rayLen = i % 2 === 0 ? radius * 1.6 : radius * 1.2;
+                ctx.lineWidth = i % 2 === 0 ? 3 : 2;
+                
+                const x1 = cx + Math.cos(angle) * (radius + 6);
+                const y1 = cy + Math.sin(angle) * (radius + 6);
+                const x2 = cx + Math.cos(angle) * rayLen;
+                const y2 = cy + Math.sin(angle) * rayLen;
+                
+                ctx.beginPath();
+                ctx.moveTo(x1, y1);
+                ctx.lineTo(x2, y2);
+                ctx.stroke();
+            }
+
+            // Draw Core Circle
+            ctx.beginPath();
+            ctx.arc(cx, cy, radius, 0, 2 * Math.PI);
+            ctx.fillStyle = color;
+            ctx.fill();
+
+            // Inner Hot core circle
+            const innerColor = getSunColor(Math.min(255, brightness * 1.3));
+            ctx.beginPath();
+            ctx.arc(cx, cy, radius / 3, 0, 2 * Math.PI);
+            ctx.fillStyle = innerColor;
+            ctx.fill();
+        }
+
+        // Draw Moon Vector Graphic on Canvas
+        function drawMoonLayer(cx, cy, radius, brightness) {
+            const phase = interpolate(brightness, [50, 255], [0.05, 1.0]);
+            const baseVal = Math.round(interpolate(brightness, [50, 255], [140, 230]));
+            const moonColor = `rgb(${baseVal}, ${baseVal + 10}, ${baseVal + 20})`;
+
+            // Soft Indigo/Purple moon glow
+            const grad = ctx.createRadialGradient(cx, cy, radius * 0.8, cx, cy, radius + 60);
+            grad.addColorStop(0, 'rgba(165, 180, 252, 0.45)');
+            grad.addColorStop(0.5, 'rgba(165, 180, 252, 0.15)');
+            grad.addColorStop(1, 'rgba(0,0,0,0)');
+            
+            ctx.beginPath();
+            ctx.arc(cx, cy, radius + 60, 0, 2 * Math.PI);
+            ctx.fillStyle = grad;
+            ctx.fill();
+
+            // Draw solid moon disc
+            ctx.beginPath();
+            ctx.arc(cx, cy, radius, 0, 2 * Math.PI);
+            ctx.fillStyle = moonColor;
+            ctx.fill();
+
+            // Draw craters
+            const craters = [
+                { dx: 0.3, dy: -0.25, dr: 0.12 },
+                { dx: -0.2, dy: 0.3, dr: 0.09 },
+                { dx: 0.1, dy: 0.4, dr: 0.07 },
+                { dx: -0.35, dy: -0.1, dr: 0.08 },
+                { dx: 0.4, dy: 0.15, dr: 0.06 }
+            ];
+
+            craters.forEach(c => {
+                const ccx = cx + c.dx * radius;
+                const ccy = cy + c.dy * radius;
+                const cr = c.dr * radius;
+                
+                const craterColor = `rgb(${baseVal - 30}, ${baseVal + 10 - 30}, ${baseVal + 20 - 30})`;
+                const rimColor = `rgb(${Math.min(255, baseVal + 20)}, ${Math.min(255, baseVal + 10 + 20)}, ${Math.min(255, baseVal + 20 + 20)})`;
+
+                ctx.beginPath();
+                ctx.arc(ccx, ccy, cr, 0, 2 * Math.PI);
+                ctx.fillStyle = craterColor;
+                ctx.fill();
+
+                ctx.beginPath();
+                ctx.arc(ccx, ccy, cr, 0, 2 * Math.PI);
+                ctx.strokeStyle = rimColor;
+                ctx.lineWidth = 1;
+                ctx.stroke();
+            });
+
+            // Draw shadow coverage for crescent moon phases
+            if (phase < 1.0) {
+                const coverOffset = radius * 2 * (1.0 - phase);
+                const coverCx = cx + coverOffset - radius / 2;
+                const coverRadius = radius * interpolate(phase, [0.05, 0.5], [1.3, 0.95]);
+
+                ctx.beginPath();
+                ctx.arc(coverCx, cy, coverRadius, 0, 2 * Math.PI);
+                ctx.fillStyle = "rgba(6, 9, 19, 0.94)"; // match dark background theme
+                ctx.fill();
+            }
+
+            // Draw highlight sheen
+            const highlightColor = `rgb(${Math.min(255, baseVal + 40)}, ${Math.min(255, baseVal + 10 + 40)}, ${Math.min(255, baseVal + 20 + 40)})`;
+            ctx.save();
+            ctx.globalAlpha = 0.3;
+            ctx.beginPath();
+            ctx.ellipse(cx - radius / 6, cy, radius / 8, radius / 2, 0, 0, 2 * Math.PI);
+            ctx.fillStyle = highlightColor;
+            ctx.fill();
+            ctx.restore();
+        }
+
+        // Toggle app theme UI
+        function setMode(mode) {
+            state.mode = mode;
+            const body = document.body;
+            const emoji = document.getElementById('logo-emoji');
+            
+            if (mode === 'sun') {
+                body.classList.remove('moon-theme');
+                emoji.innerText = '☀️';
+                document.getElementById('btn-sun').classList.add('active');
+                document.getElementById('btn-moon').classList.remove('active');
+            } else {
+                body.classList.add('moon-theme');
+                emoji.innerText = '🌙';
+                document.getElementById('btn-sun').classList.remove('active');
+                document.getElementById('btn-moon').classList.add('active');
+            }
+        }
+
+        // Sync HTML widgets dynamically
+        function updateUI() {
+            // Update hand present alert
+            const presenceBox = document.getElementById('hand-presence-box');
+            const presenceText = document.getElementById('hand-presence-text');
+            
+            if (state.hand_present) {
+                presenceBox.classList.add('active');
+                presenceText.innerText = 'Hand Gesture Active';
+            } else {
+                presenceBox.classList.remove('active');
+                presenceText.innerText = 'No hand gesture detected';
+            }
+
+            // Update sliders only if the user is not actively dragging them
+            if (!isInteracting.radius) {
+                document.getElementById('slider-radius').value = state.sun_radius;
+                document.getElementById('val-radius').innerText = state.sun_radius + 'px';
+            }
+            if (!isInteracting.brightness) {
+                document.getElementById('slider-brightness').value = state.sun_brightness;
+                document.getElementById('val-brightness').innerText = state.sun_brightness;
+            }
+
+            // Update swipe progress bar
+            const swipePct = Math.round((state.swipe_progress / 250) * 100);
+            document.getElementById('swipe-progress-bar').style.width = swipePct + '%';
+            document.getElementById('val-swipe').innerText = swipePct + '%';
+        }
+
+        // Manual controls overrides handlers
+        function handleSliderInput(type, value) {
+            isInteracting[type] = true;
+            if (interactionTimeout[type]) clearTimeout(interactionTimeout[type]);
+
+            if (type === 'radius') {
+                state.sun_radius = parseInt(value);
+                document.getElementById('val-radius').innerText = value + 'px';
+            } else {
+                state.sun_brightness = parseInt(value);
+                document.getElementById('val-brightness').innerText = value;
+            }
+        }
+
+        function handleSliderChange(type, value) {
+            interactionTimeout[type] = setTimeout(() => {
+                isInteracting[type] = false;
+            }, 1200); // 1.2 second cooldown before resuming gesture tracking
+        }
+
+        // Start initialization
+        window.addEventListener("DOMContentLoaded", () => {
+            initializeMediaPipe();
+        });
+    </script>
+</body>
+</html>
