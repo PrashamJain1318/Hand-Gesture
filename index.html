@@ -10,9 +10,6 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
-    
-    <!-- MediaPipe Vision Task Bundle -->
-    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.8/vision_bundle.js" crossorigin="anonymous"></script>
 
     <style>
         :root {
@@ -521,7 +518,7 @@
                 <div class="camera-overlay" id="camera-overlay">
                     <div class="spinner" id="overlay-spinner"></div>
                     <p id="overlay-message">Loading WebAssembly MediaPipe Hand Landmarker...</p>
-                    <button class="start-btn" id="start-btn" style="display:none;" onclick="enableCamera()">Enable Camera Access</button>
+                    <button class="start-btn" id="start-btn" style="display:none;">Enable Camera Access</button>
                 </div>
             </div>
             
@@ -539,11 +536,11 @@
                 </h2>
 
                 <div class="mode-toggle-group">
-                    <button class="mode-btn active sun" id="btn-sun" onclick="setMode('sun')">
+                    <button class="mode-btn active sun" id="btn-sun">
                         <span class="mode-btn-icon">☀️</span>
                         <span>Sun Mode</span>
                     </button>
-                    <button class="mode-btn moon" id="btn-moon" onclick="setMode('moon')">
+                    <button class="mode-btn moon" id="btn-moon">
                         <span class="mode-btn-icon">🌙</span>
                         <span>Moon Mode</span>
                     </button>
@@ -557,9 +554,7 @@
                             <span class="metric-value" id="val-radius">80px</span>
                         </div>
                         <div class="slider-wrapper">
-                            <input type="range" class="custom-slider" id="slider-radius" min="30" max="180" value="80"
-                                   oninput="handleSliderInput('radius', this.value)"
-                                   onchange="handleSliderChange('radius', this.value)">
+                            <input type="range" class="custom-slider" id="slider-radius" min="30" max="180" value="80">
                         </div>
                     </div>
 
@@ -570,9 +565,7 @@
                             <span class="metric-value" id="val-brightness">180</span>
                         </div>
                         <div class="slider-wrapper">
-                            <input type="range" class="custom-slider" id="slider-brightness" min="50" max="255" value="180"
-                                   oninput="handleSliderInput('brightness', this.value)"
-                                   onchange="handleSliderChange('brightness', this.value)">
+                            <input type="range" class="custom-slider" id="slider-brightness" min="50" max="255" value="180">
                         </div>
                     </div>
 
@@ -616,7 +609,10 @@
         <p>&copy; 2026 Gesture Celestial. Running client-side via Google MediaPipe WebAssembly.</p>
     </footer>
 
-    <script>
+    <!-- Script loaded as an ES Module -->
+    <script type="module">
+        import { FilesetResolver, HandLandmarker } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.8/vision_bundle.mjs";
+
         // App Core State
         const state = {
             mode: 'sun',
@@ -668,11 +664,12 @@
         // Initialize MediaPipe hand tracking
         async function initializeMediaPipe() {
             try {
+                // Initialize FilesetResolver pointing to CDN wasm resources
                 const vision = await FilesetResolver.forVisionTasks(
                     "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.8/wasm"
                 );
                 
-                // Fallback resolver checks local model first, then falls back to cloud CDN
+                // Create HandLandmarker instance
                 handLandmarker = await HandLandmarker.createFromOptions(vision, {
                     baseOptions: {
                         modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
@@ -701,6 +698,7 @@
 
             overlayMessage.innerText = "Accessing webcam...";
             startBtn.style.display = "none";
+            overlaySpinner.style.display = "block";
 
             try {
                 const constraints = {
@@ -721,6 +719,7 @@
                 });
             } catch (err) {
                 console.error("Webcam access denied: ", err);
+                overlaySpinner.style.display = "none";
                 overlayMessage.innerHTML = '<span style="color:#ef4444; font-weight:600;">Camera access denied</span><br>Allow camera permissions in your browser and try again.';
                 startBtn.style.display = "block";
             }
@@ -1088,10 +1087,19 @@
             }, 1200); // 1.2 second cooldown before resuming gesture tracking
         }
 
-        // Start initialization
-        window.addEventListener("DOMContentLoaded", () => {
-            initializeMediaPipe();
-        });
+        // Bind interactive elements
+        document.getElementById("btn-sun").addEventListener("click", () => setMode("sun"));
+        document.getElementById("btn-moon").addEventListener("click", () => setMode("moon"));
+        document.getElementById("start-btn").addEventListener("click", enableCamera);
+
+        document.getElementById("slider-radius").addEventListener("input", (e) => handleSliderInput("radius", e.target.value));
+        document.getElementById("slider-radius").addEventListener("change", (e) => handleSliderChange("radius", e.target.value));
+
+        document.getElementById("slider-brightness").addEventListener("input", (e) => handleSliderInput("brightness", e.target.value));
+        document.getElementById("slider-brightness").addEventListener("change", (e) => handleSliderChange("brightness", e.target.value));
+
+        // Start initialization on startup
+        initializeMediaPipe();
     </script>
 </body>
 </html>
